@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Parking Sensor Dashboard</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="dashboard">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">ESP32 · MQTT MONITORING</p>
+          <h1>Parking Sensor</h1>
+          <p class="subtitle">Live monitoring for one parking space</p>
+        </div>
+        <div id="connection" class="connection disconnected">
+          <span class="connection-dot"></span>
+          <span id="connection-text">Connecting...</span>
+        </div>
+      </header>
+
+      <section class="parking-card">
+        <div class="card-heading">
+          <div>
+            <p class="eyebrow">PARKING SPACE</p>
+            <h2>Space 1</h2>
+          </div>
+          <span id="status-badge" class="status-badge waiting">WAITING</span>
+        </div>
+
+        <div class="distance-panel">
+          <p class="metric-label">CURRENT DISTANCE</p>
+          <div class="distance-value">
+            <span id="distance-value">--.-</span>
+            <span class="unit">cm</span>
+          </div>
+          <p id="distance-note" class="metric-note">Waiting for sensor reading</p>
+        </div>
+
+        <div class="details">
+          <div class="detail-row">
+            <span>Parking status</span>
+            <strong id="status-text">Waiting for sensor</strong>
+          </div>
+          <div class="detail-row">
+            <span>LED indicator</span>
+            <strong id="led-text">—</strong>
+          </div>
+          <div class="detail-row">
+            <span>Buzzer</span>
+            <strong id="buzzer-text">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <p class="footer-note">Distance and parking status are received through MQTT.</p>
+    </main>
+
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="script.js"></script>
+  </body>
+</html>
