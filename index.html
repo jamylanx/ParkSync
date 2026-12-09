@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Parking Sensor Dashboard</title>
+    <meta name="theme-color" content="#f3f6fb" />
+    <title>ParkSync | Parking Sensor Dashboard</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
@@ -11,22 +12,33 @@
       <header class="page-header">
         <div>
           <p class="eyebrow">ESP32 · MQTT MONITORING</p>
-          <h1>Parking Sensor</h1>
+          <h1>ParkSync</h1>
           <p class="subtitle">Live monitoring for one parking space</p>
         </div>
-        <div id="connection" class="connection disconnected">
+        <div id="connection" class="connection disconnected" role="status" aria-live="polite">
           <span class="connection-dot"></span>
           <span id="connection-text">Connecting...</span>
         </div>
       </header>
 
-      <section class="parking-card">
+      <section class="parking-card" aria-labelledby="space-title">
         <div class="card-heading">
           <div>
             <p class="eyebrow">PARKING SPACE</p>
-            <h2>Space 1</h2>
+            <h2 id="space-title">Space 1</h2>
           </div>
           <span id="status-badge" class="status-badge waiting">WAITING</span>
+        </div>
+
+        <div id="status-panel" class="status-panel waiting">
+          <div class="status-icon" aria-hidden="true">
+            <span id="status-symbol">…</span>
+          </div>
+          <div>
+            <p class="metric-label">CURRENT STATUS</p>
+            <p id="status-title" class="status-title">WAITING FOR SENSOR</p>
+            <p id="distance-note" class="metric-note">Waiting for the first sensor reading</p>
+          </div>
         </div>
 
         <div class="distance-panel">
@@ -35,7 +47,7 @@
             <span id="distance-value">--.-</span>
             <span class="unit">cm</span>
           </div>
-          <p id="distance-note" class="metric-note">Waiting for sensor reading</p>
+          <p class="metric-note">Live ultrasonic sensor measurement</p>
         </div>
 
         <div class="details">
@@ -48,13 +60,33 @@
             <strong id="led-text">—</strong>
           </div>
           <div class="detail-row">
-            <span>Buzzer</span>
-            <strong id="buzzer-text">—</strong>
+            <span>ESP32 MQTT status</span>
+            <strong id="esp32-status-text">Waiting</strong>
+          </div>
+          <div class="detail-row">
+            <span>Last sensor update</span>
+            <strong id="last-update">—</strong>
           </div>
         </div>
       </section>
 
-      <p class="footer-note">Distance and parking status are received through MQTT.</p>
+      <section class="voice-card" aria-labelledby="voice-heading">
+        <div class="voice-copy">
+          <p class="eyebrow">AUDIO ANNOUNCEMENTS</p>
+          <h2 id="voice-heading">Voice assistant</h2>
+          <p id="voice-help" class="metric-note">Enable voice to hear status announcements when the parking state changes.</p>
+        </div>
+        <div class="voice-actions">
+          <button id="voice-toggle" class="button button-primary" type="button">Enable voice</button>
+          <button id="voice-test" class="button button-secondary" type="button" disabled>Test voice</button>
+        </div>
+        <p id="voice-state" class="voice-state" aria-live="polite">Voice is off</p>
+      </section>
+
+      <p class="footer-note">
+        The dashboard determines VACANT, PARKING... and OCCUPIED from distance changes.
+        PARKING... changes to OCCUPIED after 5 seconds without detected movement.
+      </p>
     </main>
 
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
