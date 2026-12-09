@@ -174,7 +174,7 @@ function updateDistance(rawValue) {
   if (currentState === "WAITING" || movementReferenceDistance === null) {
     lastMovementAt = now;
     movementReferenceDistance = distance;
-    updateStatusDisplay("PARKING", false);
+    updateStatusDisplay("PARKING");
     scheduleOccupancyCheck();
   } else if (movedEnough) {
     lastMovementAt = now;
