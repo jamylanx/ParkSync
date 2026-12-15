@@ -70,6 +70,40 @@
         </div>
       </section>
 
+      <section class="monitor-card" aria-labelledby="monitor-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">SYSTEM HEALTH</p>
+            <h2 id="monitor-heading">Alert status</h2>
+          </div>
+          <span id="alert-level" class="alert-badge neutral">INITIALIZING</span>
+        </div>
+        <p id="alert-message" class="metric-note" role="status" aria-live="polite">Connecting to the MQTT broker and waiting for sensor data...</p>
+        <div class="monitor-grid">
+          <div class="monitor-item"><span>MQTT connection</span><strong id="monitor-mqtt">Connecting...</strong></div>
+          <div class="monitor-item"><span>Sensor data</span><strong id="monitor-sensor">Waiting for data</strong></div>
+          <div class="monitor-item"><span>Last valid reading</span><strong id="monitor-last-reading">—</strong></div>
+        </div>
+      </section>
+
+      <section class="monitor-card history-card" aria-labelledby="history-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">READINGS OVER TIME</p>
+            <h2 id="history-heading">History & statistics</h2>
+          </div>
+          <span class="history-caption">Last 30 readings</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-tile"><span>Total readings</span><strong id="stat-total">0</strong></div>
+          <div class="stat-tile"><span>Average distance</span><strong id="stat-average">—</strong></div>
+          <div class="stat-tile"><span>Occupied sessions</span><strong id="stat-sessions">0</strong></div>
+        </div>
+        <div class="chart-wrap"><canvas id="distance-chart" role="img" aria-label="Line chart showing recent distance readings"></canvas><p id="chart-empty" class="chart-empty">The chart will appear after the first valid distance reading.</p></div>
+        <div class="history-footer"><span id="history-range">No readings recorded yet</span><button id="clear-history" class="button button-secondary" type="button">Clear history</button></div>
+        <p class="history-disclaimer">History is saved in this browser on this device. It is not shared automatically with other viewers.</p>
+      </section>
+
       <section class="voice-card" aria-labelledby="voice-heading">
         <div class="voice-copy">
           <p class="eyebrow">AUDIO ANNOUNCEMENTS</p>

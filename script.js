@@ -8,9 +8,9 @@ const STATUS_TOPIC = "parking/space1/status";
 const DISTANCE_TOPIC = "parking/space1/distance";
 
 // Dashboard behavior settings
-const DETECTION_RANGE_CM = 20;       // A reading at or below this is within the parking approach area.
-const MOVEMENT_THRESHOLD_CM = 2;     // A change of at least 2 cm counts as movement.
-const STILL_TIME_MS = 5000;          // No detected movement for 5 seconds = OCCUPIED.
+const DETECTION_RANGE_CM = 20; // A reading at or below this is within the parking approach area.
+const MOVEMENT_THRESHOLD_CM = 2; // A change of at least 2 cm counts as movement.
+const STILL_TIME_MS = 5000; // No detected movement for 5 seconds = OCCUPIED.
 
 const connection = document.getElementById("connection");
 const connectionText = document.getElementById("connection-text");
@@ -37,22 +37,194 @@ let occupancyTimer = null;
 let voiceEnabled = false;
 let hasReceivedFirstDistance = false;
 
+// History is stored locally in this browser (not on the MQTT broker).
+const HISTORY_KEY = "parksync_distance_history_v1";
+const MAX_HISTORY = 500;
+const SENSOR_TIMEOUT_MS = 12000;
+const historyReadings = loadHistory();
+let totalReadings = historyReadings.length;
+let occupiedSessions = Number(localStorage.getItem("parksync_occupied_sessions_v1") || 0);
+let lastValidReadingAt = null;
+let sensorTimeoutTimer = null;
+let lastStatusForSessions = "WAITING";
+
+const alertLevel = document.getElementById("alert-level");
+const alertMessage = document.getElementById("alert-message");
+const monitorMqtt = document.getElementById("monitor-mqtt");
+const monitorSensor = document.getElementById("monitor-sensor");
+const monitorLastReading = document.getElementById("monitor-last-reading");
+const statTotal = document.getElementById("stat-total");
+const statAverage = document.getElementById("stat-average");
+const statSessions = document.getElementById("stat-sessions");
+const chart = document.getElementById("distance-chart");
+const chartEmpty = document.getElementById("chart-empty");
+const historyRange = document.getElementById("history-range");
+const clearHistoryButton = document.getElementById("clear-history");
+
+function loadHistory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(saved)
+      ? saved
+          .filter((item) => Number.isFinite(item.distance) && Number.isFinite(item.time))
+          .slice(-MAX_HISTORY)
+      : [];
+  } catch (error) {
+    console.warn("Could not load saved ParkSync history:", error);
+    return [];
+  }
+}
+
+function setAlert(level, message) {
+  if (!alertLevel || !alertMessage) return;
+  alertLevel.textContent = level.toUpperCase();
+  alertLevel.className = `alert-badge ${level}`;
+  alertMessage.textContent = message;
+}
+
+function updateMonitorStats() {
+  if (statTotal) statTotal.textContent = totalReadings.toLocaleString();
+  if (statSessions) statSessions.textContent = occupiedSessions.toLocaleString();
+  if (statAverage) {
+    const avg = historyReadings.length
+      ? historyReadings.reduce((sum, item) => sum + item.distance, 0) / historyReadings.length
+      : null;
+    statAverage.textContent = avg === null ? "—" : `${avg.toFixed(1)} cm`;
+  }
+  if (historyRange) {
+    historyRange.textContent = historyReadings.length
+      ? `Showing ${Math.min(30, historyReadings.length)} of ${historyReadings.length} saved readings`
+      : "No readings recorded yet";
+  }
+  drawDistanceChart();
+}
+
+function drawDistanceChart() {
+  if (!chart) return;
+  const rect = chart.getBoundingClientRect();
+  const width = Math.max(280, Math.floor(rect.width || 600));
+  const height = 210;
+  const dpr = window.devicePixelRatio || 1;
+  chart.width = width * dpr;
+  chart.height = height * dpr;
+  const ctx = chart.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, width, height);
+  const values = historyReadings.slice(-30).map((item) => item.distance);
+  if (chartEmpty) chartEmpty.hidden = values.length > 0;
+  if (values.length < 1) return;
+
+  const pad = { left: 38, right: 12, top: 16, bottom: 28 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const max = Math.max(10, Math.ceil(Math.max(...values) / 10) * 10);
+  const min = 0;
+  ctx.font = "11px Segoe UI, Arial";
+  ctx.fillStyle = "#788397";
+  ctx.strokeStyle = "#e8edf4";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + (plotH * i) / 4;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(width - pad.right, y);
+    ctx.stroke();
+    ctx.fillText(`${Math.round(max - (max * i) / 4)}`, 4, y + 4);
+  }
+  ctx.strokeStyle = "#2864c5";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  values.forEach((value, index) => {
+    const x = pad.left + (values.length === 1 ? plotW / 2 : (plotW * index) / (values.length - 1));
+    const y = pad.top + plotH - ((value - min) / (max - min || 1)) * plotH;
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  const last = values[values.length - 1];
+  const lastX = pad.left + (values.length === 1 ? plotW / 2 : plotW);
+  const lastY = pad.top + plotH - (last / (max || 1)) * plotH;
+  ctx.fillStyle = "#2864c5";
+  ctx.beginPath();
+  ctx.arc(lastX, lastY, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#788397";
+  ctx.fillText("Older", pad.left, height - 7);
+  ctx.fillText("Latest", width - 48, height - 7);
+}
+
+function recordDistance(distance) {
+  const item = { distance, time: Date.now() };
+  historyReadings.push(item);
+  if (historyReadings.length > MAX_HISTORY) historyReadings.shift();
+  totalReadings += 1;
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(historyReadings));
+  } catch (error) {
+    console.warn("Could not save ParkSync history:", error);
+  }
+  updateMonitorStats();
+}
+
+function markSensorReceived() {
+  lastValidReadingAt = Date.now();
+  if (monitorSensor) monitorSensor.textContent = "Receiving data";
+  if (monitorLastReading) monitorLastReading.textContent = new Date(lastValidReadingAt).toLocaleTimeString();
+  if (sensorTimeoutTimer) clearTimeout(sensorTimeoutTimer);
+  sensorTimeoutTimer = setTimeout(() => {
+    if (monitorSensor) monitorSensor.textContent = "No recent data";
+    setAlert(
+      "warning",
+      "No valid distance reading has arrived for 12 seconds. Check the ultrasonic sensor and ESP32 connection.",
+    );
+  }, SENSOR_TIMEOUT_MS);
+}
+
+if (clearHistoryButton) {
+  clearHistoryButton.addEventListener("click", () => {
+    historyReadings.length = 0;
+    totalReadings = 0;
+    try {
+      localStorage.removeItem(HISTORY_KEY);
+    } catch (error) {
+      console.warn(error);
+    }
+    updateMonitorStats();
+  });
+}
+window.addEventListener("resize", drawDistanceChart);
+
 const announcements = {
   VACANT: "Parking vacant.",
   PARKING: "Parking in progress.",
-  OCCUPIED: "Parking occupied."
+  OCCUPIED: "Parking occupied.",
 };
 
 function setConnectionState(state, label) {
   connection.classList.toggle("connected", state === "connected");
   connection.classList.toggle("disconnected", state !== "connected");
   connectionText.textContent = label;
+  if (monitorMqtt) monitorMqtt.textContent = label;
+  if (state === "connected") {
+    setAlert("neutral", "MQTT is connected. Waiting for a valid distance reading from the ESP32...");
+  } else {
+    setAlert("error", `MQTT connection issue: ${label}. Check the broker, network, and credentials.`);
+  }
 }
 
 function updateStatusDisplay(state, shouldAnnounce = true) {
   if (currentState === state) return;
 
   const previousState = currentState;
+  if (state === "OCCUPIED" && previousState !== "OCCUPIED") {
+    occupiedSessions += 1;
+    try {
+      localStorage.setItem("parksync_occupied_sessions_v1", String(occupiedSessions));
+    } catch (error) {
+      console.warn(error);
+    }
+    updateMonitorStats();
+  }
   currentState = state;
 
   const display = {
@@ -62,7 +234,7 @@ function updateStatusDisplay(state, shouldAnnounce = true) {
       detail: "Waiting for sensor",
       led: "—",
       symbol: "…",
-      note: "Waiting for the first sensor reading"
+      note: "Waiting for the first sensor reading",
     },
     VACANT: {
       label: "VACANT",
@@ -70,7 +242,7 @@ function updateStatusDisplay(state, shouldAnnounce = true) {
       detail: "Vacant",
       led: "Green",
       symbol: "✓",
-      note: "Parking space is available"
+      note: "Parking space is available",
     },
     PARKING: {
       label: "PARKING...",
@@ -78,7 +250,7 @@ function updateStatusDisplay(state, shouldAnnounce = true) {
       detail: "Car movement detected",
       led: "Yellow",
       symbol: "↗",
-      note: "Movement detected — monitoring for 5 seconds of stillness"
+      note: "Movement detected — monitoring for 5 seconds of stillness",
     },
     OCCUPIED: {
       label: "OCCUPIED",
@@ -86,8 +258,8 @@ function updateStatusDisplay(state, shouldAnnounce = true) {
       detail: "Occupied",
       led: "Red",
       symbol: "■",
-      note: "No movement detected for 5 seconds"
-    }
+      note: "No movement detected for 5 seconds",
+    },
   }[state];
 
   statusBadge.textContent = display.label;
@@ -99,11 +271,12 @@ function updateStatusDisplay(state, shouldAnnounce = true) {
   statusSymbol.textContent = display.symbol;
   if (state !== "WAITING") distanceNote.textContent = display.note;
 
-  if (shouldAnnounce && previousState !== "WAITING") {
+  if (shouldAnnounce) {
     announceStatus(state);
   }
 }
 
+//Main Voice Function
 function announceStatus(state) {
   if (!voiceEnabled || !("speechSynthesis" in window)) return;
 
@@ -145,13 +318,21 @@ function updateDistance(rawValue) {
     distanceValue.textContent = "--.-";
     distanceNote.textContent = "No valid sensor reading";
     lastUpdate.textContent = new Date().toLocaleTimeString();
+    if (monitorSensor) monitorSensor.textContent = "No echo from sensor";
+    setAlert(
+      "warning",
+      "The ultrasonic sensor responded with NO_ECHO. Check the sensor wiring and target distance.",
+    );
     return;
   }
 
   const distance = Number(value);
   if (!Number.isFinite(distance) || distance < 0) return;
 
+  if (distance > 500) return;
   hasReceivedFirstDistance = true;
+  markSensorReceived();
+  recordDistance(distance);
   distanceValue.textContent = distance.toFixed(1);
   lastUpdate.textContent = new Date().toLocaleTimeString();
 
@@ -244,6 +425,7 @@ if (!("speechSynthesis" in window)) {
   voiceState.textContent = "Voice announcements are not supported by this browser.";
 }
 
+updateMonitorStats();
 if (typeof mqtt === "undefined") {
   setConnectionState("disconnected", "MQTT library unavailable");
   distanceNote.textContent = "Could not load the MQTT library. Check your internet connection.";
@@ -254,13 +436,16 @@ if (typeof mqtt === "undefined") {
     password: MQTT_PASSWORD,
     reconnectPeriod: 2000,
     connectTimeout: 10000,
-    clean: true
+    clean: true,
   });
 
   client.on("connect", () => {
     setConnectionState("connected", "MQTT Connected");
     client.subscribe([STATUS_TOPIC, DISTANCE_TOPIC], (error) => {
-      if (error) console.error("MQTT subscription error:", error);
+      if (error) {
+        console.error("MQTT subscription error:", error);
+        setAlert("error", "Connected to MQTT, but could not subscribe to the parking sensor topics.");
+      }
     });
   });
 
@@ -276,6 +461,19 @@ if (typeof mqtt === "undefined") {
   client.on("message", (topic, message) => {
     const value = message.toString().trim();
     if (topic === STATUS_TOPIC) updateEsp32Status(value);
-    if (topic === DISTANCE_TOPIC) updateDistance(value);
+    if (topic === DISTANCE_TOPIC) {
+      updateDistance(value);
+      if (
+        value !== "NO_ECHO" &&
+        Number.isFinite(Number(value)) &&
+        Number(value) >= 0 &&
+        Number(value) <= 500
+      ) {
+        if (currentState === "OCCUPIED") setAlert("warning", "Parking space is occupied.");
+        else if (currentState === "PARKING")
+          setAlert("warning", "A vehicle is approaching or moving in the parking space.");
+        else setAlert("good", "Sensor is responding normally. Parking space is vacant.");
+      }
+    }
   });
 }
