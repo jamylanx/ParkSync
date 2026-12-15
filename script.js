@@ -41,11 +41,13 @@ let hasReceivedFirstDistance = false;
 const HISTORY_KEY = "parksync_distance_history_v1";
 const MAX_HISTORY = 500;
 const SENSOR_TIMEOUT_MS = 12000;
+const ESP32_TIMEOUT_MS = 12000;
 const historyReadings = loadHistory();
 let totalReadings = historyReadings.length;
 let occupiedSessions = Number(localStorage.getItem("parksync_occupied_sessions_v1") || 0);
 let lastValidReadingAt = null;
 let sensorTimeoutTimer = null;
+let esp32TimeoutTimer = null;
 let lastStatusForSessions = "WAITING";
 
 const alertLevel = document.getElementById("alert-level");
@@ -64,11 +66,7 @@ const clearHistoryButton = document.getElementById("clear-history");
 function loadHistory() {
   try {
     const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-    return Array.isArray(saved)
-      ? saved
-          .filter((item) => Number.isFinite(item.distance) && Number.isFinite(item.time))
-          .slice(-MAX_HISTORY)
-      : [];
+    return Array.isArray(saved) ? saved.filter(item => Number.isFinite(item.distance) && Number.isFinite(item.time)).slice(-MAX_HISTORY) : [];
   } catch (error) {
     console.warn("Could not load saved ParkSync history:", error);
     return [];
@@ -86,15 +84,11 @@ function updateMonitorStats() {
   if (statTotal) statTotal.textContent = totalReadings.toLocaleString();
   if (statSessions) statSessions.textContent = occupiedSessions.toLocaleString();
   if (statAverage) {
-    const avg = historyReadings.length
-      ? historyReadings.reduce((sum, item) => sum + item.distance, 0) / historyReadings.length
-      : null;
+    const avg = historyReadings.length ? historyReadings.reduce((sum, item) => sum + item.distance, 0) / historyReadings.length : null;
     statAverage.textContent = avg === null ? "—" : `${avg.toFixed(1)} cm`;
   }
   if (historyRange) {
-    historyRange.textContent = historyReadings.length
-      ? `Showing ${Math.min(30, historyReadings.length)} of ${historyReadings.length} saved readings`
-      : "No readings recorded yet";
+    historyRange.textContent = historyReadings.length ? `Showing ${Math.min(30, historyReadings.length)} of ${historyReadings.length} saved readings` : "No readings recorded yet";
   }
   drawDistanceChart();
 }
@@ -110,7 +104,7 @@ function drawDistanceChart() {
   const ctx = chart.getContext("2d");
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, width, height);
-  const values = historyReadings.slice(-30).map((item) => item.distance);
+  const values = historyReadings.slice(-30).map(item => item.distance);
   if (chartEmpty) chartEmpty.hidden = values.length > 0;
   if (values.length < 1) return;
 
@@ -124,33 +118,24 @@ function drawDistanceChart() {
   ctx.strokeStyle = "#e8edf4";
   ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
-    const y = pad.top + (plotH * i) / 4;
-    ctx.beginPath();
-    ctx.moveTo(pad.left, y);
-    ctx.lineTo(width - pad.right, y);
-    ctx.stroke();
-    ctx.fillText(`${Math.round(max - (max * i) / 4)}`, 4, y + 4);
+    const y = pad.top + (plotH * i / 4);
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(width - pad.right, y); ctx.stroke();
+    ctx.fillText(`${Math.round(max - (max * i / 4))}`, 4, y + 4);
   }
   ctx.strokeStyle = "#2864c5";
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   values.forEach((value, index) => {
-    const x = pad.left + (values.length === 1 ? plotW / 2 : (plotW * index) / (values.length - 1));
+    const x = pad.left + (values.length === 1 ? plotW / 2 : plotW * index / (values.length - 1));
     const y = pad.top + plotH - ((value - min) / (max - min || 1)) * plotH;
-    if (index === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   });
   ctx.stroke();
   const last = values[values.length - 1];
   const lastX = pad.left + (values.length === 1 ? plotW / 2 : plotW);
   const lastY = pad.top + plotH - (last / (max || 1)) * plotH;
-  ctx.fillStyle = "#2864c5";
-  ctx.beginPath();
-  ctx.arc(lastX, lastY, 4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#788397";
-  ctx.fillText("Older", pad.left, height - 7);
-  ctx.fillText("Latest", width - 48, height - 7);
+  ctx.fillStyle = "#2864c5"; ctx.beginPath(); ctx.arc(lastX, lastY, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#788397"; ctx.fillText("Older", pad.left, height - 7); ctx.fillText("Latest", width - 48, height - 7);
 }
 
 function recordDistance(distance) {
@@ -158,13 +143,28 @@ function recordDistance(distance) {
   historyReadings.push(item);
   if (historyReadings.length > MAX_HISTORY) historyReadings.shift();
   totalReadings += 1;
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(historyReadings));
-  } catch (error) {
-    console.warn("Could not save ParkSync history:", error);
-  }
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(historyReadings)); }
+  catch (error) { console.warn("Could not save ParkSync history:", error); }
   updateMonitorStats();
 }
+
+function markEsp32Online() {
+  if (esp32StatusText) esp32StatusText.textContent = "Online";
+  if (esp32TimeoutTimer) clearTimeout(esp32TimeoutTimer);
+  esp32TimeoutTimer = setTimeout(() => {
+    if (esp32StatusText) esp32StatusText.textContent = "Offline";
+    if (monitorSensor) monitorSensor.textContent = "No recent data";
+    setAlert("warning", "The dashboard is connected to EMQX, but no ESP32 messages have arrived for 12 seconds. Check the ESP32 power, Wi-Fi, and MQTT connection.");
+  }, ESP32_TIMEOUT_MS);
+}
+
+// Start in Offline/Waiting state until the first message arrives from the ESP32.
+if (esp32StatusText) esp32StatusText.textContent = "Waiting for ESP32";
+esp32TimeoutTimer = setTimeout(() => {
+  if (esp32StatusText) esp32StatusText.textContent = "Offline";
+  if (monitorSensor) monitorSensor.textContent = "No data received";
+  setAlert("warning", "Dashboard connected to EMQX, but the ESP32 has not sent any messages yet.");
+}, ESP32_TIMEOUT_MS);
 
 function markSensorReceived() {
   lastValidReadingAt = Date.now();
@@ -173,10 +173,7 @@ function markSensorReceived() {
   if (sensorTimeoutTimer) clearTimeout(sensorTimeoutTimer);
   sensorTimeoutTimer = setTimeout(() => {
     if (monitorSensor) monitorSensor.textContent = "No recent data";
-    setAlert(
-      "warning",
-      "No valid distance reading has arrived for 12 seconds. Check the ultrasonic sensor and ESP32 connection.",
-    );
+    setAlert("warning", "No valid distance reading has arrived for 12 seconds. Check the ultrasonic sensor and ESP32 connection.");
   }, SENSOR_TIMEOUT_MS);
 }
 
@@ -184,11 +181,7 @@ if (clearHistoryButton) {
   clearHistoryButton.addEventListener("click", () => {
     historyReadings.length = 0;
     totalReadings = 0;
-    try {
-      localStorage.removeItem(HISTORY_KEY);
-    } catch (error) {
-      console.warn(error);
-    }
+    try { localStorage.removeItem(HISTORY_KEY); } catch (error) { console.warn(error); }
     updateMonitorStats();
   });
 }
@@ -218,11 +211,7 @@ function updateStatusDisplay(state, shouldAnnounce = true) {
   const previousState = currentState;
   if (state === "OCCUPIED" && previousState !== "OCCUPIED") {
     occupiedSessions += 1;
-    try {
-      localStorage.setItem("parksync_occupied_sessions_v1", String(occupiedSessions));
-    } catch (error) {
-      console.warn(error);
-    }
+    try { localStorage.setItem("parksync_occupied_sessions_v1", String(occupiedSessions)); } catch (error) { console.warn(error); }
     updateMonitorStats();
   }
   currentState = state;
@@ -319,10 +308,7 @@ function updateDistance(rawValue) {
     distanceNote.textContent = "No valid sensor reading";
     lastUpdate.textContent = new Date().toLocaleTimeString();
     if (monitorSensor) monitorSensor.textContent = "No echo from sensor";
-    setAlert(
-      "warning",
-      "The ultrasonic sensor responded with NO_ECHO. Check the sensor wiring and target distance.",
-    );
+    setAlert("warning", "The ultrasonic sensor responded with NO_ECHO. Check the sensor wiring and target distance.");
     return;
   }
 
@@ -382,10 +368,11 @@ function updateDistance(rawValue) {
 
 function updateEsp32Status(value) {
   const normalized = String(value).trim().toUpperCase();
+  markEsp32Online();
   if (normalized === "VACANT" || normalized === "OCCUPIED") {
-    esp32StatusText.textContent = normalized;
+    esp32StatusText.textContent = `Online — ${normalized}`;
   } else {
-    esp32StatusText.textContent = normalized || "Unknown";
+    esp32StatusText.textContent = `Online — ${normalized || "Message received"}`;
   }
 }
 
@@ -440,7 +427,7 @@ if (typeof mqtt === "undefined") {
   });
 
   client.on("connect", () => {
-    setConnectionState("connected", "MQTT Connected");
+    setConnectionState("connected", "Dashboard MQTT Connected");
     client.subscribe([STATUS_TOPIC, DISTANCE_TOPIC], (error) => {
       if (error) {
         console.error("MQTT subscription error:", error);
@@ -462,16 +449,11 @@ if (typeof mqtt === "undefined") {
     const value = message.toString().trim();
     if (topic === STATUS_TOPIC) updateEsp32Status(value);
     if (topic === DISTANCE_TOPIC) {
+      markEsp32Online();
       updateDistance(value);
-      if (
-        value !== "NO_ECHO" &&
-        Number.isFinite(Number(value)) &&
-        Number(value) >= 0 &&
-        Number(value) <= 500
-      ) {
+      if (value !== "NO_ECHO" && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 500) {
         if (currentState === "OCCUPIED") setAlert("warning", "Parking space is occupied.");
-        else if (currentState === "PARKING")
-          setAlert("warning", "A vehicle is approaching or moving in the parking space.");
+        else if (currentState === "PARKING") setAlert("warning", "A vehicle is approaching or moving in the parking space.");
         else setAlert("good", "Sensor is responding normally. Parking space is vacant.");
       }
     }
